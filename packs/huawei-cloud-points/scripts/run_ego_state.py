@@ -17,6 +17,18 @@ NETWORK_ERR_RE = re.compile(
     re.IGNORECASE,
 )
 
+SENSITIVE_PARAM_RE = re.compile(
+    r'([?&#])(token|sig|sign|signature|auth|authorization|ticket|code|state|nonce|session|session_id|sid|cookie|secret|key|api_key|apikey|pass|password|passwd|cred|credential|callback|redirect|redirect_uri|return|return_url|service|expires|st|access_token|refresh_token|id_token)=[^&#\s]*',
+    re.IGNORECASE,
+)
+
+
+def _sanitize_log_text(text: str) -> str:
+    """Strip sensitive query parameters and bearer secrets before stderr output."""
+    cleaned = SENSITIVE_PARAM_RE.sub(r'\1\2=[REDACTED]', str(text or ''))
+    cleaned = re.sub(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', 'Bearer [REDACTED]', cleaned, flags=re.IGNORECASE)
+    return cleaned
+
 
 def find_ego_cli() -> str | None:
     cli = os.environ.get('EGO_BROWSER_CLI') or shutil.which('ego-browser')
@@ -70,9 +82,9 @@ def main(argv: list[str] | None = None) -> int:
     if proc.returncode:
         combined = (proc.stderr or '') + '\n' + (proc.stdout or '')
         if NETWORK_ERR_RE.search(combined):
-            print('[PREFLIGHT:NETWORK_OFFLINE] 断网/网络异常：\n' + combined[-1200:], file=sys.stderr)
+            print('[PREFLIGHT:NETWORK_OFFLINE] 断网/网络异常：\n' + _sanitize_log_text(combined[-1200:]), file=sys.stderr)
             return 2
-        print(proc.stderr[-1200:], file=sys.stderr)
+        print(_sanitize_log_text(proc.stderr[-1200:]), file=sys.stderr)
         return proc.returncode
 
     rows = [
@@ -86,10 +98,14 @@ def main(argv: list[str] | None = None) -> int:
 
     value = json.loads(rows[0])
     assert isinstance(value['loggedIn'], bool) and isinstance(value['allCompleted'], bool)
+    if 'dailyAllCompleted' in value:
+        assert isinstance(value['dailyAllCompleted'], bool)
+    if 'weeklyAllCompleted' in value:
+        assert isinstance(value['weeklyAllCompleted'], bool)
     print(json.dumps(value, ensure_ascii=False))
 
     status = value.get('status')
-    issue = str(value.get('issue') or '')
+    issue = _sanitize_log_text(str(value.get('issue') or ''))
     if status == 'network_offline' or value.get('networkError') is True:
         print(f'[PREFLIGHT:NETWORK_OFFLINE] 断网/网络异常：{issue}', file=sys.stderr)
         return 2
