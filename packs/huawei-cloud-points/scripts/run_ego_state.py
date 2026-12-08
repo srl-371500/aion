@@ -137,10 +137,10 @@ def main(argv: list[str] | None = None) -> int:
         return proc.returncode
 
     try:
-        value = _read_state(proc.stdout)
+        value = _read_state(proc.stdout + '\n' + proc.stderr)
         output = (json.dumps(value, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
     except (ValueError, RecursionError):
-        print('[PREFLIGHT:ERROR] expected one valid STATE_JSON record on stdout', file=sys.stderr)
+        print('[PREFLIGHT:ERROR] expected one valid STATE_JSON record in probe output', file=sys.stderr)
         return 6
     sys.stdout.buffer.write(output)
 
