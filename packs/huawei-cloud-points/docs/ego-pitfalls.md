@@ -51,7 +51,7 @@
 
 ### 同脚本接管与防崩溃写法
 
-必须在**同一个脚本**内完成「判定 `ownership` → 接管空间 → 打开/恢复页面」，并整轮保持锁定同一有效 `spaceId`，不新建空间、不覆盖用户自建标签页：
+已锁定有效 `spaceId` 后，在**同一个脚本**内完成「判定 `ownership` → 接管空间 → 打开/恢复页面」。整轮使用同一空间，不另建空间、不覆盖用户自建标签页：
 
 - `ownership === 'agentDelegatedToUser'`：**必须先调用 `takeOverTaskSpace(spaceId)`**（此状态下直接调 `claimTaskSpace` 或 `taskSpace` 会触发进程硬崩溃）。
 - `ownership === 'user'`（仅限命中专用积分空间或单空间回退）：调用 `claimTaskSpace(spaceId)`。
@@ -66,6 +66,12 @@ const task = target.ownership === 'agentDelegatedToUser'
     ? await claimTaskSpace(target.id)
     : await taskSpace(target.id);
 ```
+
+### 仅多普通用户窗时新建专用空间
+
+- 只读预检先报 `4` / `missing_space`，本身不建空间。每日与每周工作流重新 `listTaskSpaces()`，只有至少两个空间、全为 `user` 且无「积分／成长中心」专用空间时，才调用 `taskSpace("华为云每日积分")`。
+- 新空间用默认 EGO 浏览器资料，在 `p1` 打开成长中心并重跑一次只读预检，沿用浏览器已有登录态；不复制 Cookie、不代登录，不接管或覆盖任何普通用户窗。若另配了 `HUAWEI_SPACE_NAME`，仍以其匹配规则为准。
+- 新建或复检失败就停报，不连续建窗；`7` / `security_blocked` 或探针 JSON 无效只进入环境关停，不因失败改换窗口继续做卡。
 
 ---
 

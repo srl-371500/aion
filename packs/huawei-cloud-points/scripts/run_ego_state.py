@@ -17,17 +17,47 @@ NETWORK_ERR_RE = re.compile(
     re.IGNORECASE,
 )
 
-SENSITIVE_PARAM_RE = re.compile(
-    r'([?&#])(token|sig|sign|signature|auth|authorization|ticket|code|state|nonce|session|session_id|sid|cookie|secret|key|api_key|apikey|pass|password|passwd|cred|credential|callback|redirect|redirect_uri|return|return_url|service|expires|st|access_token|refresh_token|id_token)=[^&#\s]*',
-    re.IGNORECASE,
-)
+URL_RE = re.compile(r'''(?:https?|chrome-error)://[^\s"'<>`]+''', re.IGNORECASE)
+STATE_PREFIX = 'STATE_JSON:'
+STATE_STATUSES = ('ok', 'network_offline', 'missing_space', 'needs_control', 'unknown_error', 'not_logged_in', 'security_blocked')
 
 
 def _sanitize_log_text(text: str) -> str:
-    """Strip sensitive query parameters and bearer secrets before stderr output."""
-    cleaned = SENSITIVE_PARAM_RE.sub(r'\1\2=[REDACTED]', str(text or ''))
-    cleaned = re.sub(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', 'Bearer [REDACTED]', cleaned, flags=re.IGNORECASE)
-    return cleaned
+    """Keep only URL protocol, host and path; redact bearer secrets."""
+    def strip_url(match: re.Match[str]) -> str:
+        base = re.split(r'[?#]', match[0], maxsplit=1)[0]
+        return re.sub(r'^([^:]+://)[^/]*@', r'\1', base)
+
+    cleaned = URL_RE.sub(strip_url, str(text or ''))
+    return re.sub(r'Bearer\s+[A-Za-z0-9\-._~+/]+=*', 'Bearer [REDACTED]', cleaned, flags=re.IGNORECASE)
+
+
+def _reject_json_constant(_: str) -> None:
+    raise ValueError('non-JSON constant')
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    value = {}
+    for key, item in pairs:
+        if key in value:
+            raise ValueError('duplicate JSON field')
+        value[key] = item
+    return value
+
+
+def _read_state(stdout: str) -> dict[str, object]:
+    rows = [line[len(STATE_PREFIX):] for line in stdout.split('\n') if line.startswith(STATE_PREFIX)]
+    if len(rows) != 1:
+        raise ValueError('expected one state record')
+    value = json.loads(rows[0], parse_constant=_reject_json_constant, object_pairs_hook=_unique_json_object)
+    if not isinstance(value, dict) or value.get('status') not in STATE_STATUSES:
+        raise ValueError('invalid state object or status')
+    if any(not isinstance(value.get(key), bool) for key in ('loggedIn', 'allCompleted')):
+        raise ValueError('missing or invalid completion flags')
+    optional_flags = ('dailyAllCompleted', 'weeklyAllCompleted', 'networkError', 'needsControl', 'singleSpaceFallback', 'signed')
+    if any(key in value and not isinstance(value[key], bool) for key in optional_flags):
+        raise ValueError('invalid optional state flag')
+    return value
 
 
 def find_ego_cli() -> str | None:
@@ -56,55 +86,68 @@ def parse_args(argv: list[str] | None = None) -> tuple[argparse.Namespace, list[
     return parser.parse_known_args(argv)
 
 
+def _assemble_script() -> str:
+    root = Path(__file__).parent
+    sources = (
+        'lib/privacy-and-safety.mjs',
+        'lib/task-space-lock.mjs',
+        'lib/cards-and-scroll.mjs',
+        'read_daily_state.mjs',
+    )
+    return '\n'.join((root / source).read_text(encoding='utf-8') for source in sources)
+
+
 def main(argv: list[str] | None = None) -> int:
     _, unknown = parse_args(argv)
     if unknown:
-        print(
-            f"[PREFLIGHT:WARN] ignoring unrecognized args: {' '.join(unknown)}",
-            file=sys.stderr,
-        )
+        print('[PREFLIGHT:WARN] ignoring unrecognized args', file=sys.stderr)
 
-    script = Path(__file__).with_name('read_daily_state.mjs')
     cli = find_ego_cli()
     if not cli:
         print('[PREFLIGHT:MISSING_CLI] ego-browser unavailable', file=sys.stderr)
         return 1
 
-    proc = subprocess.run(
-        [cli, 'nodejs'],
-        input=script.read_text(encoding='utf-8'),
-        text=True,
-        encoding='utf-8',
-        capture_output=True,
-        timeout=120,
-        env=os.environ.copy(),
-    )
-    if proc.returncode:
-        combined = (proc.stderr or '') + '\n' + (proc.stdout or '')
-        if NETWORK_ERR_RE.search(combined):
-            print('[PREFLIGHT:NETWORK_OFFLINE] 断网/网络异常：\n' + _sanitize_log_text(combined[-1200:]), file=sys.stderr)
-            return 2
-        print(_sanitize_log_text(proc.stderr[-1200:]), file=sys.stderr)
-        return proc.returncode
-
-    rows = [
-        line[len('STATE_JSON:'):]
-        for line in (proc.stdout + '\n' + proc.stderr).splitlines()
-        if line.startswith('STATE_JSON:')
-    ]
-    if len(rows) != 1:
-        print('[PREFLIGHT:ERROR] expected one STATE_JSON record', file=sys.stderr)
+    try:
+        script = _assemble_script()
+    except (OSError, UnicodeError):
+        print('[PREFLIGHT:ERROR] unable to read probe sources', file=sys.stderr)
         return 6
 
-    value = json.loads(rows[0])
-    assert isinstance(value['loggedIn'], bool) and isinstance(value['allCompleted'], bool)
-    if 'dailyAllCompleted' in value:
-        assert isinstance(value['dailyAllCompleted'], bool)
-    if 'weeklyAllCompleted' in value:
-        assert isinstance(value['weeklyAllCompleted'], bool)
-    print(json.dumps(value, ensure_ascii=False))
+    try:
+        proc = subprocess.run(
+            [cli, 'nodejs'],
+            input=script,
+            text=True,
+            encoding='utf-8',
+            capture_output=True,
+            timeout=120,
+            env=os.environ.copy(),
+        )
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        print('[PREFLIGHT:ERROR] unable to read probe process output', file=sys.stderr)
+        return 6
+    if proc.returncode:
+        stderr = '\n'.join(line for line in proc.stderr.split('\n') if not line.startswith(STATE_PREFIX))
+        stdout = '\n'.join(line for line in proc.stdout.split('\n') if not line.startswith(STATE_PREFIX))
+        combined = stderr + '\n' + stdout
+        if NETWORK_ERR_RE.search(combined):
+            print('[PREFLIGHT:NETWORK_OFFLINE] 断网/网络异常：\n' + _sanitize_log_text(combined)[-1200:], file=sys.stderr)
+            return 2
+        print(_sanitize_log_text(stderr)[-1200:], file=sys.stderr)
+        return proc.returncode
+
+    try:
+        value = _read_state(proc.stdout)
+        output = (json.dumps(value, ensure_ascii=False, allow_nan=False) + '\n').encode('utf-8')
+    except (ValueError, RecursionError):
+        print('[PREFLIGHT:ERROR] expected one valid STATE_JSON record on stdout', file=sys.stderr)
+        return 6
+    sys.stdout.buffer.write(output)
 
     status = value.get('status')
+    if status == 'security_blocked':
+        print('[PREFLIGHT:SECURITY_BLOCKED] 安检未通过', file=sys.stderr)
+        return 7
     issue = _sanitize_log_text(str(value.get('issue') or ''))
     if status == 'network_offline' or value.get('networkError') is True:
         print(f'[PREFLIGHT:NETWORK_OFFLINE] 断网/网络异常：{issue}', file=sys.stderr)
