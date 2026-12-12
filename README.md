@@ -1,63 +1,46 @@
 # AION
 
-把「每天重复点一遍」的网页任务拆成可独立插拔的站点乐高积木包（Lego Packs），交给浏览器与 AI 稳定跑完。
+把重复网页任务拆成独立的站点积木包（`packs/<site>/`）。脚本处理只读检查和可重复动作，AI 依据现场回执判断是否继续、换法、跳过或停下。没有共享站点执行引擎。
 
-## 架构定位：无引擎乐高积木包
+## 前置条件
 
-AION 不造通用抽象引擎，也不做离线假驱动测试。仓库采用「极简根基建 + 按站点自含积木包（`packs/<site>/`）」结构：
+1. 安装并运行 [ego-browser](https://lite.ego.app)，在专用任务空间手动登录目标站点。AION 不保存账号或密码。
+2. 安装 Python 3.10 或更新版本（只读预检包装脚本使用）。
+3. 将 AION 作为工作目录；用 ZCode 加载编排单，或用能读取 `SKILL.md` 并调用 `ego-browser` 的 AI 客户端。
 
-- **每个站点一个独立目录**：包内自含说明、编排工作流、只读状态检查脚本与公开脱敏 SOP。
-- **增删零耦合**：扩展新网站时直接复制一个积木包目录替换内容即可，不修改任何共享核心代码，也不会影响其他站点。
-- **双层运行支持**：
-  - **推荐 ZCode（核心实测环境）**：在 ZCode 中直接运行 `packs/<site>/workflows/*.dwf.ts` 一键编排单（预检、分步执行、早退与收尾关环境已完整串联）。
-  - **跨客户端通用层**：不绑定特定客户端。Qoder、Claude Code、Codex、Antigravity 等具备浏览器驱动能力的 AI 客户端，可直接读取根目录 `SKILL.md`、站点 `docs/` SOP 与 `scripts/` 只读预检脚本执行完整流程。
+## 文件清单
 
-## 前置依赖
+| 文件或目录 | 用途 |
+|---|---|
+| [`SKILL.md`](SKILL.md) | AI 客户端通用入口与硬停条件 |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | 新增站点包与脱敏规范 |
+| [`packs/huawei-cloud-points/README.md`](packs/huawei-cloud-points/README.md) | 本站点配置、退出码与详细文件清单 |
+| [`packs/huawei-cloud-points/docs/`](packs/huawei-cloud-points/docs/) | 公开每日/每周 SOP 与点击、计数等避坑说明 |
+| [`packs/huawei-cloud-points/scripts/`](packs/huawei-cloud-points/scripts/) | 只读预检入口、解析模块与五卡入口 |
+| [`packs/huawei-cloud-points/workflows/`](packs/huawei-cloud-points/workflows/) | ZCode 每日、每周编排单与执行器 |
 
-1. **已安装并运行的 [ego-browser](https://lite.ego.app)**：提前在专用浏览器任务空间中手动完成目标站点登录（AION 不保存任何账号密码）。
-2. **Python 3**：用于运行积木包内的只读状态检查包装脚本（如 `run_ego_state.py`）。
-3. **AI 客户端或工作流宿主**：推荐 ZCode；或任意支持读取 `SKILL.md` 并调用 `ego-browser` 的 AI 客户端。
-
-## 目录结构
-
-```text
-.
-├── LICENSE
-├── .gitignore
-├── README.md                     # 仓库总览、前置条件与运行方式
-├── SKILL.md                      # 通用 Agent 技能入口（含连续闭环指令与红线）
-├── CONTRIBUTING.md               # 如何复制积木包扩展新站点与开源脱敏规范
-└── packs/
-    └── huawei-cloud-points/      # 华为云开发者成长中心积分积木包
-        ├── README.md             # 本站点说明、可选环境变量与运行指引
-        ├── workflows/            # ZCode 推荐一键编排单（每日 / 每周）
-        ├── scripts/              # 零必填配置的只读状态检查脚本
-        └── docs/                 # 公开脱敏 SOP（每日 / 每周 / 第 5 卡案例）
-```
-
-## 首个积木包：`packs/huawei-cloud-points/`
-
-覆盖华为云开发者成长中心积分任务：
-
-- **每日 5 张卡（合计 110 分）**：每日签到（+10）、体验 AI DevSpace（+30）、每日浏览一个鸿蒙案例（+10）、Star 一个鸿蒙案例代码仓（+30）、体验AI云原生实践案例（+30）。
-- **每周 4 张卡（合计 270 分）**：每周 Star 一个 Agent 开发实践中心代码仓（+50）、每周给 Agent 仓提 Issue（+60）、每周实践一次鸿蒙案例（+100）、给 AI 云原生开发实践中心提 Issue（+60）。
+通用驱动 `driver/`、五卡入口 `scripts/cards/` 与新版编排已合入本目录；验证范围见站点包说明。
 
 ## 快速开始
 
-- **ZCode 用户**：确保 `ego-browser` 已登录目标站点后，在仓库根目录直接加载并运行 `packs/huawei-cloud-points/workflows/huawei-cloud-daily-points.dwf.ts`（或每周工作流）。
-- **其他 AI 客户端（Qoder / Claude Code / Codex / Antigravity 等）**：让 Agent 阅读根目录 `SKILL.md` 与 `packs/huawei-cloud-points/README.md`，运行 `python -I packs/huawei-cloud-points/scripts/run_ego_state.py --card-parser-v2` 读状态，按 `docs/` 中的 SOP 连续完成所有缺项并收尾汇报。
+- **ZCode**：在仓库根目录加载 `packs/huawei-cloud-points/workflows/huawei-cloud-daily-points.dwf.ts`，每周任务用同目录的 `huawei-cloud-weekly-points.dwf.ts`。
+- **其他 AI 客户端**：先读 [`SKILL.md`](SKILL.md) 和 [站点包说明](packs/huawei-cloud-points/README.md)，再运行 `python -I packs/huawei-cloud-points/scripts/run_ego_state.py --card-parser-v2`，按对应 SOP 补缺并收尾。
+
+## 环境变量与退出码
+
+预检无需必填配置。`EGO_BROWSER_CLI` 指定 CLI，`HUAWEI_SPACE_NAME` 指定任务空间，`HUAWEI_ACCOUNT_ID` 提供可选的预期账号文本。可选安检与全部变量见[包内配置表](packs/huawei-cloud-points/README.md#可选环境变量)。敏感值只从运行环境读取，不写入文档、示例或日志。
+
+预检 `4` / `missing_space` 表示没有匹配的可用任务空间，不等同于 `5` / `needs_control`；`7` / `security_blocked` 表示安检拦停，不应继续做卡。完整含义看[预检退出码](packs/huawei-cloud-points/README.md#状态脚本参数与退出码)。
 
 ## 四条硬停机红线
 
-任何时候遇到以下情况，自动化必须**立即停机并如实汇报**，绝不允许自行猜测绕过：
+1. 未登录、验证码或身份验证：停下做卡，交人工；不代登录或绕过验证。
+2. 涉及付费、下单、兑换、升配或持久化版：停下，不自行确认。
+3. 不可逆销毁或越权：环境收尾**只点「停止」**，不点「释放」，也不操作公钥。
+4. 敏感数据外泄：凭据、签名链接、网络地址和个人信息不得进入报告；只保留脱敏字段。
 
-1. **未登录或登录态失效**：进入登录页、需要验证码，或无法确认有效登录态时交由人工处理。
-2. **涉及花钱、下单、兑换或付费版本**：任何下单、兑换代金券、升级或持久化版付费资源操作一律停报。
-3. **不可逆销毁或越权操作**：云端环境收尾**只许点「停止」，绝不点「释放」**；禁止删除、退订、注销或操作公钥。
-4. **敏感数据外泄**：禁止输出凭据、完整签名 URL 或个人信息，报告仅输出脱敏白名单字段。
-
-按钮或卡片小幅改版时，先校验可见性，再按语义试探 1–2 个同域入口；仍无法确认时停报。详见 [`ego-browser` 避坑指南](packs/huawei-cloud-points/docs/ego-pitfalls.md)。
+页面改版时根据可见目标与业务回执决定是否换法，不按固定次数试点。详见 [ego-browser 避坑指南](packs/huawei-cloud-points/docs/ego-pitfalls.md)。
 
 ## 许可证
 
-MIT，详见 [LICENSE](LICENSE)。
+MIT，见 [LICENSE](LICENSE)。
